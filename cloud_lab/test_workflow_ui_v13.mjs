@@ -1,0 +1,17 @@
+import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const html=await readFile(new URL('../web/workflow_v13.html',import.meta.url),'utf8'),script=html.split('<script>')[1].split("const $=id=>")[0];
+const {Lab,normalize,parseCsv,fields}=vm.runInNewContext(script+'\n;({Lab,normalize,parseCsv,fields})',{structuredClone});
+const test={year:2027,month:1,electric_amount:0,electric_quantity:2,gas_amount:100,visits:10,youth:3,actual_days:20};
+const p=normalize(test);assert.equal(p.utility.electric.amount,0);assert.equal(p.utility.water.amount,null);
+assert.throws(()=>normalize({...test,month:2,actual_days:30}));assert.throws(()=>normalize({...test,youth:11}));assert.throws(()=>normalize({...test,electric_amount:'=2+3'}));
+const header=fields.join(','),line=fields.map(k=>test[k]??'').join(',');
+assert.equal(parseCsv('\ufeff'+header+'\r\n'+line)[0].utility.electric.amount,0);
+assert.throws(()=>parseCsv(header+'\n'+line+'\n'+line));assert.throws(()=>parseCsv(header+'\n"broken'));
+const lab=new Lab();assert.throws(()=>lab.save('reviewer',[{p,id:null}]));lab.save('editor',[{p,id:null}]);
+assert.throws(()=>lab.save('editor',[{p:{...p,month:2},id:null},{p,id:null}]));assert.equal(lab.list().length,1);
+const id=lab.list()[0].id;lab.transition('editor',id,'submitted');assert.throws(()=>lab.transition('editor',id,'approved'));assert.throws(()=>lab.transition('reviewer',id,'rejected'));lab.transition('reviewer',id,'rejected','sample');lab.save('editor',[{p,id}]);const newId=lab.latest(2027,1).id;lab.transition('editor',newId,'submitted');lab.transition('reviewer',newId,'approved');assert.equal(lab.latest(2027,1).rev,2);
+assert.throws(()=>lab.historical('reviewer','approved','sample'));lab.historical('editor','verified','sample');lab.historical('reviewer','approved','sample');
+assert.match(html,/connect-src 'none'/);assert.doesNotMatch(html,/fetch\(|supabase\.co|sb_publishable/);
+console.log('PASS V0.13 offline workflow logic, CSV, dates, null and zero, role simulation, atomic staging and no network');
