@@ -1,0 +1,18 @@
+{
+  "name": "ecoon-cloud-lab",
+  "version": "0.8.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node test_permissions.mjs && node test_locked.mjs && node test_v10.mjs && node test_v11.mjs && node test_online_ui.mjs && node test_dashboard_v12.mjs",
+    "test:private": "node test_private_import.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.4"
+  },
+  "private": true
+}

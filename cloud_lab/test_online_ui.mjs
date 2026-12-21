@@ -1,0 +1,21 @@
+import {readFile} from 'node:fs/promises';import vm from 'node:vm';import assert from 'node:assert/strict';
+const html=await readFile(new URL('../web/online.html',import.meta.url),'utf8');
+const raw=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+class E {value='';textContent='';hidden=false;disabled=false;style={};children=[];append(x){this.children.push(x)}replaceChildren(){this.children=[]}}
+let nodes={},calls=[],role='admin',records=[],failure=false;
+const element=id=>nodes[id]??=new E();
+const fakeFetch=async(url,options)=>{calls.push({url,options});if(failure)return {ok:false,status:403};let result=url.includes('/auth/v1/')?{access_token:'synthetic-token',expires_in:3600}:url.endsWith('my_membership')?(role?{facility:'sosa',role}:null):records;return{ok:true,json:async()=>result}};
+const ctxt={document:{getElementById:element,createElement:()=>new E()},window:{print(){}},URL,AbortSignal,fetch:fakeFetch,clearTimeout(){},setTimeout(){return 1}};
+vm.runInNewContext(raw,{...ctxt});
+assert.equal(element('signin').disabled,true);await element('form').onsubmit({preventDefault(){}});assert.equal(calls.length,0);
+nodes={};vm.runInNewContext(raw.replace("enabled:false,url:'',key:''","enabled:true,url:'https://synthetic.supabase.co',key:'sb_publishable_test'"),vm.createContext({...ctxt}));
+assert.equal(element('signin').disabled,false);
+element('email').value='test@example.invalid';element('password').value='synthetic';
+await element('form').onsubmit({preventDefault(){}});
+assert.equal(element('password').value,'');assert.equal(element('dashboard').hidden,false);assert.equal(element('admin').hidden,false);assert.equal(element('total').textContent,'—');assert.match(element('status').textContent,/없습니다/);assert.equal(calls.length,3);
+assert.equal(calls[1].options.headers['Content-Profile'],'ecoon_api');assert.equal(calls[1].options.headers.Authorization,'Bearer synthetic-token');assert.equal(calls[0].options.headers.Authorization,undefined);
+records=[{year:2026,month:1,utility:[{kind:'electric',amount:1200},{kind:'gas',amount:null},{kind:'water',amount:0}],visits:10,actual_days:2}];await element('fetch').onclick();assert.equal(element('total').textContent,'1,200원');assert.equal(element('visits').textContent,'10명');assert.equal(element('sum_gas').textContent,'미기록');assert.equal(element('sum_water').textContent,'0원');assert.equal(element('rows').children.length,1);
+element('exit').onclick();assert.equal(element('dashboard').hidden,true);assert.equal(element('rows').children.length,0);
+role=null;await element('form').onsubmit({preventDefault(){}});assert.equal(element('dashboard').hidden,true);
+role='viewer';failure=true;await element('form').onsubmit({preventDefault(){}});assert.equal(element('dashboard').hidden,true);
+console.log('PASS online UI: disabled config, synthetic login, role, empty data, zero/missing, session clear, nonmember/failure closed');

@@ -1,0 +1,52 @@
+import {PGlite} from '@electric-sql/pglite';
+import {readFile} from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import {identity} from './bootstrap.mjs';
+const db=new PGlite();
+const users=['1','2','3','4','5'].map(n=>'00000000-0000-0000-0000-00000000000'+n);
+const q=async(s,args=[])=>await db.query(s,args);
+const val=async(s,args=[])=>Object.values((await q(s,args)).rows[0])[0];
+const deny=async(s,args=[],code='42501')=>await assert.rejects(q(s,args),e=>e.code===code);
+const as=async(i)=>identity(db,'authenticated',users[i]);
+const hist=async(state,sha='sha',n=1)=>q("SELECT ecoon_api.review_historical_batch('a','b',$1,$2,$3,'checked')",[sha,n,state]);
+try {
+ await db.exec("CREATE ROLE anon NOLOGIN;CREATE ROLE authenticated NOLOGIN;CREATE SCHEMA auth;CREATE TABLE auth.users(id uuid PRIMARY KEY);CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;CREATE SCHEMA existing_lab;CREATE TABLE existing_lab.service(id int primary key, amount int);INSERT INTO existing_lab.service VALUES(1,100);");
+ for(const f of ['04_shared_project_LOCKED.sql','07_v10_LOCKED.sql'])await db.exec(await readFile(new URL('../deploy/'+f,import.meta.url),'utf8'));
+ assert.equal(await val("SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='ecoon' AND c.relkind='r' AND c.relrowsecurity"),17);
+ assert.equal(await val("SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('ecoon','ecoon_api') AND (has_function_privilege('authenticated',p.oid,'EXECUTE') OR has_function_privilege('anon',p.oid,'EXECUTE'))"),0);
+ assert.equal(await val("SELECT has_schema_privilege('authenticated','ecoon_api','USAGE')"),false);
+ assert.equal(await val("SELECT count(*)::int FROM pg_trigger WHERE tgrelid='auth.users'::regclass"),0);
+ await db.exec("SET ROLE authenticated"); await deny("SELECT ecoon_api.my_membership('a')"); await db.exec("RESET ROLE");
+ for(const u of users)await q("INSERT INTO auth.users VALUES($1)",[u]);
+ await db.exec("INSERT INTO ecoon.facility VALUES('a','A'),('x','X'); INSERT INTO ecoon.source_batch(id,description,sha256) VALUES('b','synthetic','sha'); INSERT INTO ecoon.monthly_revision(facility_id,year,month,revision,batch_id) VALUES('a',2020,1,1,'b'),('x',2020,1,1,'b'); INSERT INTO ecoon.status_event(revision_id,state) SELECT id,'submitted' FROM ecoon.monthly_revision;");
+ await q("INSERT INTO ecoon.membership VALUES('a',$1,'admin',true),('x',$2,'reviewer',true)",[users[0],users[4]]);
+ // Isolated local API grants only. Never execute on shared project.
+ await db.exec("GRANT USAGE ON SCHEMA ecoon_api TO authenticated; GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ecoon_api TO authenticated;");
+ await as(0); assert.equal((await val("SELECT ecoon_api.my_membership('a')")).role,'admin');
+ await deny("SELECT ecoon_api.set_membership('a',$1,'editor',true,'test')",[users[0]]);
+ for(const [i,r] of [[1,'editor'],[2,'reviewer'],[3,'viewer']])await q("SELECT ecoon_api.set_membership('a',$1,$2,true,'test')",[users[i],r]);
+ await assert.rejects(hist('verified'),e=>e.code==='42501');
+ await as(3); await deny("SELECT ecoon_api.historical_batch_detail('a','b')"); await deny("SELECT ecoon_api.set_membership('a',$1,'admin',true,'test')",[users[3]]);
+ assert.equal((await val("SELECT ecoon_api.historical_batch_status('a')"))[0].review_state,'pending');
+ await as(4); await deny("SELECT ecoon_api.historical_batch_status('a')"); assert.equal((await val("SELECT ecoon_api.historical_batch_detail('x','b')")).length,1);
+ await as(2); await assert.rejects(hist('approved'),e=>e.code==='42501');
+ await as(1); assert.equal((await val("SELECT ecoon_api.historical_batch_detail('a','b')")).length,1);
+ await assert.rejects(hist('verified','wrong'),e=>e.code==='22023'); await assert.rejects(hist('verified','sha',2),e=>e.code==='40001');
+ await hist('verified'); await assert.rejects(hist('approved'),e=>e.code==='42501'); await assert.rejects(hist('verified'),e=>e.code==='42501');
+ await as(2); await hist('rejected'); await as(1); await hist('verified');
+ // Role changed after verification cannot make same actor approve.
+ await as(0); await q("SELECT ecoon_api.set_membership('a',$1,'reviewer',true,'test')",[users[1]]);
+ await as(1); await assert.rejects(hist('approved'),e=>e.code==='42501');
+ await as(2); await hist('approved'); await assert.rejects(hist('approved'),e=>e.code==='40001');
+ await as(3); assert.equal((await val("SELECT ecoon_api.approved_report('a',2020)")).length,1);
+ await as(0); await q("SELECT ecoon_api.set_membership('a',$1,'viewer',false,'test')",[users[3]]);
+ await as(3); assert.equal(await val("SELECT ecoon_api.my_membership('a')"),null);await deny("SELECT ecoon_api.approved_report('a',2020)");
+ await identity(db,'postgres'); assert.equal(await val("SELECT count(*)::int FROM ecoon.revision_status WHERE facility_id='x' AND state='submitted'"),1);
+ assert.equal(await val("SELECT count(*)::int FROM ecoon.membership_event"),5);
+ assert.equal(await val("SELECT count(*)::int FROM ecoon.historical_review_event"),4);
+ await assert.rejects(q("UPDATE ecoon.historical_review_event SET reason='altered'"));
+ await assert.rejects(q("DELETE FROM ecoon.membership_event"));
+ assert.equal(await val("SELECT count(*)::int FROM auth.users"),5);
+ assert.equal(await val("SELECT amount FROM existing_lab.service"),100);
+ console.log('PASS V0.10: locked/RLS, membership audit, role isolation, historical review/reject/reverify/approve, hash and count conflicts, same-actor denial, append-only and other facility protection');
+} finally {await db.close()}

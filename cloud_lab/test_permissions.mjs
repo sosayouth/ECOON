@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import {createLab,identity} from './bootstrap.mjs';
+const db=await createLab();
+let passed=0;
+const test=async(name,f)=>{await f();passed++;console.log('PASS',name)};
+const u={editor:'10000000-0000-0000-0000-000000000001',other:'10000000-0000-0000-0000-000000000002',reviewer:'10000000-0000-0000-0000-000000000003',viewer:'10000000-0000-0000-0000-000000000004',otherFacility:'10000000-0000-0000-0000-000000000005',disabled:'10000000-0000-0000-0000-000000000006'};
+const set=async user=>identity(db,'authenticated',u[user]);
+const admin=async()=>identity(db,'postgres');
+const q=async(sql,params=[])=>db.query(sql,params);
+const get=async(sql,params=[])=>Object.values((await q(sql,params)).rows[0])[0];
+const reject=async(sql,args=[],code)=>assert.rejects(q(sql,args),e=>{if(code)assert.equal(e.code,code,e.message);return true});
+const save=(payload,expected=null,facility='A')=>get('select ecoon_api.save_monthly_draft($1,$2::jsonb,$3)',[facility,JSON.stringify(payload),expected]);
+const transition=(id,state,reason=null,facility='A')=>get('select ecoon_api.transition_monthly($1,$2,$3,$4)',[facility,id,state,reason]);
+const report=(facility='A')=>get('select ecoon_api.approved_report($1,2027)',[facility]);
+const queue=(facility='A')=>get('select ecoon_api.review_queue($1,2027)',[facility]);
+const payload={year:2027,month:1,visits:0,scheduled_days:24,actual_days:23,utility:{electric:{amount:10000,quantity:50},gas:{amount:0,quantity:0},water:{}}};
+try{
+ await db.exec("INSERT INTO ecoon.facility VALUES ('A','synthetic A'),('B','synthetic B')");
+ for(const id of Object.values(u))await q('insert into auth.users values($1)',[id]);
+ for(const [name,role,facility,active] of [['editor','editor','A',true],['other','editor','A',true],['reviewer','reviewer','A',true],['viewer','viewer','A',true],['otherFacility','viewer','B',true],['disabled','viewer','A',false]])await q('insert into ecoon.membership values($1,$2,$3,$4)',[facility,u[name],role,active]);
+ await test('all 15 base tables have RLS; no client schema access',async()=>{
+  const n=await get("select count(*)::int from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='ecoon' and c.relkind='r' and c.relrowsecurity");
+  assert.equal(n,15);
+  assert.equal(await get("select has_schema_privilege('authenticated','ecoon','USAGE')"),false);
+ });
+ await test('anonymous RPC blocked',async()=>{await identity(db,'anon');await reject('select ecoon_api.approved_report($1,2027)',['A'],'42501')});
+ await test('missing identity and inactive membership blocked',async()=>{await identity(db,'authenticated','');await reject('select ecoon_api.approved_report($1,2027)',['A'],'42501');await set('disabled');await reject('select ecoon_api.approved_report($1,2027)',['A'],'42501')});
+ await test('cross-facility access and direct base-table access blocked',async()=>{await set('otherFacility');await reject('select ecoon_api.approved_report($1,2027)',['A'],'42501');assert.deepEqual(await report('B'),[]);await reject('select * from ecoon.monthly_revision',[],'42501')});
+ await test('viewer cannot write even if payload role claims editor',async()=>{await set('viewer');await reject('select ecoon_api.save_monthly_draft($1,$2::jsonb,$3)',['A',JSON.stringify({...payload,role:'editor'}),null],'42501')});
+ let id;
+ await test('editor creates draft; report excludes draft; zero vs missing preserved',async()=>{await set('editor');id=await save(payload);assert.ok(id);assert.deepEqual(await report(),[]);assert.equal((await queue()).length,1);await admin();const r=await q('select kind,amount,billing_status from ecoon.utility_item order by kind');assert.equal(Number(r.rows[1].amount),0);assert.equal(r.rows[2].amount,null)});
+ await test('other editor, reviewer and viewer cannot see unsubmitted draft',async()=>{for(const user of ['other','reviewer','viewer']){await set(user);assert.deepEqual(await queue(),[])}await set('other');await reject('select ecoon_api.save_monthly_draft($1,$2::jsonb,$3)',['A',JSON.stringify(payload),id],'42501')});
+ await test('stale revision and malformed payload roll back',async()=>{await set('editor');await reject('select ecoon_api.save_monthly_draft($1,$2::jsonb,$3)',['A',JSON.stringify(payload),null],'40001');let bad=structuredClone(payload);bad.month=2;bad.actual_days=30;await reject('select ecoon_api.save_monthly_draft($1,$2::jsonb,$3)',['A',JSON.stringify(bad),null],'22023');bad.actual_days=20;bad.utility.gas.amount=-3;await reject('select ecoon_api.save_monthly_draft($1,$2::jsonb,$3)',['A',JSON.stringify(bad),null],'22023');await admin();assert.equal(await get('select count(*)::int from ecoon.monthly_revision'),1)});
+ await test('submit only own draft; submitted revision protected',async()=>{await set('other');await reject('select ecoon_api.transition_monthly($1,$2,$3,$4)',['A',id,'submitted',null],'42501');await set('editor');assert.equal(Number(await transition(id,'submitted')),Number(id));await reject('select ecoon_api.save_monthly_draft($1,$2::jsonb,$3)',['A',JSON.stringify(payload),id],'22023')});
+ await test('editor cannot approve; even changed role cannot self-approve',async()=>{await reject('select ecoon_api.transition_monthly($1,$2,$3,$4)',['A',id,'approved',null],'42501');await admin();await q("update ecoon.membership set role='reviewer' where user_id=$1",[u.editor]);await set('editor');await reject('select ecoon_api.transition_monthly($1,$2,$3,$4)',['A',id,'approved',null],'42501');await admin();await q("update ecoon.membership set role='editor' where user_id=$1",[u.editor])});
+ await test('reviewer sees submission and separate approval publishes record',async()=>{await set('reviewer');assert.equal((await queue())[0].state,'submitted');await transition(id,'approved');await set('viewer');let out=await report();assert.equal(out.length,1);assert.equal(out[0].utility.find(x=>x.kind==='electric').amount,10000);assert.equal(out[0].visits,0)});
+ let id2;
+ await test('new revision preserves prior approval until independently approved',async()=>{await set('editor');let p=structuredClone(payload);p.utility.electric.amount=20000;id2=await save(p,id);assert.notEqual(Number(id2),Number(id));await transition(id2,'submitted');await set('viewer');assert.equal((await report())[0].utility.find(x=>x.kind==='electric').amount,10000);await set('reviewer');await reject('select ecoon_api.transition_monthly($1,$2,$3,$4)',['A',id2,'rejected',''],'22023');await transition(id2,'approved');await set('viewer');assert.equal((await report())[0].utility.find(x=>x.kind==='electric').amount,20000);await set('reviewer');await reject('select ecoon_api.transition_monthly($1,$2,$3,$4)',['A',id,'approved',null],'40001')});
+ await test('append-only history blocks updates even from lab owner',async()=>{await admin();await reject('update ecoon.utility_item set amount=1',[],'P0001');await reject('delete from ecoon.status_event',[],'P0001')});
+ await test('new membership revocation blocks subsequent access',async()=>{await q('update ecoon.membership set active=false where user_id=$1',[u.viewer]);await set('viewer');await reject('select ecoon_api.approved_report($1,2027)',['A'],'42501')});
+ console.log('TOTAL',passed,'SQL-level tests passed (local PGlite; Auth claims stub)');
+}finally{await db.close()}
