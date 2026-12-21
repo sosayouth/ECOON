@@ -1,0 +1,40 @@
+import {PGlite} from '@electric-sql/pglite';
+import {readFile} from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import {identity} from './bootstrap.mjs';
+const db=new PGlite(),users=['1','2','3','4','5'].map(i=>'00000000-0000-0000-0000-00000000000'+i);
+const q=(s,a=[])=>db.query(s,a),v=async(s,a=[])=>Object.values((await q(s,a)).rows[0])[0],as=i=>identity(db,'authenticated',users[i]);
+const load=async f=>db.exec(await readFile(new URL('../deploy/'+f,import.meta.url),'utf8'));
+const save=(k,p,asset=null,date='2027-01-01',ref='',expect=null)=>v("SELECT ecoon_api.save_asset_journal_v14('a',$1,$2,$3::date,$4,$5::jsonb,$6)",[k,asset,date,ref,JSON.stringify(p),expect]);
+const trans=(id,state,reason=null)=>v("SELECT ecoon_api.transition_asset_journal_v14('a',$1,$2,$3)",[id,state,reason]);
+const list=(mode='approved')=>v("SELECT ecoon_api.asset_journal_v14('a',2027,$1)",[mode]);
+const deny=(p,code='42501')=>assert.rejects(p,e=>e.code===code);
+const solar={source:'synthetic meter',generation:100,self_consumed:80,avoided_rate:120};
+try{
+ await db.exec("CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY); CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$; CREATE SCHEMA existing_lab; CREATE TABLE existing_lab.service(id int); INSERT INTO existing_lab.service VALUES(42);");
+ for(const f of ['04_shared_project_LOCKED.sql','07_v10_LOCKED.sql','08_v11_READ_ONLY.sql','10_v13_WORKFLOW_LOCKED.sql','12_v14_ASSET_JOURNAL_LOCKED.sql'])await load(f);
+ await db.exec("INSERT INTO ecoon.facility VALUES('a','A'),('b','B'); INSERT INTO ecoon.equipment(facility_id,id,model) VALUES('a','1','Generic'),('b','2','Other');");
+ for(const [i,r] of [[0,'editor'],[1,'reviewer'],[2,'viewer'],[3,'admin']]){await q('INSERT INTO auth.users VALUES($1)',[users[i]]);await q("INSERT INTO ecoon.membership VALUES('a',$1,$2,true)",[users[i],r]);}
+ await q("INSERT INTO ecoon.membership VALUES('b',$1,'editor',true)",[users[4]]);
+ assert.equal(await v("SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('ecoon','ecoon_api') AND has_function_privilege('authenticated',p.oid,'EXECUTE')"),2);
+ await as(0);await deny(save('solar',solar));await identity(db,'postgres');await load('13_v14_LAB_GRANTS_ONLY.sql');
+ await as(0);await deny(save('solar',{...solar,self_consumed:101}),'22023');await deny(save('solar',{...solar,extra:1}),'22023');await deny(save('solar',{source:'x',generation:0,avoided_rate:2}),'22023');
+ await deny(save('runtime',{source:'x',counter_hours:9,reset:false},'2'));
+ const sid=await save('solar',solar);await deny(save('solar',solar),'40001');assert.equal((await list()).length,0);assert.equal((await list('work')).length,1);
+ await as(1);assert.equal((await list('work')).length,0);await deny(trans(sid,'approved'));
+ await as(0);await trans(sid,'submitted');await deny(save('solar',solar,null,'2027-01-01','',sid),'22023');await deny(trans(sid,'approved'));
+ await as(1);await deny(trans(sid,'rejected'),'22023');await trans(sid,'approved');
+ await as(2);assert.equal((await list()).length,1);await deny(list('work'));await deny(save('solar',solar));
+ await as(0);const sid2=await save('solar',{...solar,generation:110},null,'2027-01-01','',sid);assert.equal((await list())[0].payload.generation,100);await deny(trans(sid,'submitted'),'40001');
+ const r=await save('runtime',{source:'meter',counter_hours:0,reset:true},'1');assert.ok(r);
+ await deny(save('repair',{source:'bill',description:'test',cost:-1},'1','2027-01-01','r1'),'22023');
+ await save('repair',{source:'bill',description:'test',cost:0},'1','2027-01-01','r1');await save('repair',{source:'bill',description:'test 2'},'1','2027-01-01','r2');
+ await deny(save('efficiency',{source:'label',metric:'COP',basis:'rated',rating:0},'1'),'22023');await save('efficiency',{source:'label',metric:'COP',basis:'rated',rating:3.5},'1');
+ await as(1);await deny(trans(sid2,'approved'));await as(0);await trans(sid2,'submitted');
+ await as(1);await trans(sid2,'rejected','new evidence');await as(0);assert.equal((await list())[0].payload.generation,100);
+ await as(3);await deny(save('solar',solar));await deny(list('work'));await as(4);await deny(list());await identity(db,'anon');await deny(list());
+ await identity(db,'postgres');await assert.rejects(db.exec("UPDATE ecoon.asset_journal_revision SET reference='x'"),/append-only/);
+ assert.equal(await v("SELECT id FROM existing_lab.service"),42);assert.equal(await v("SELECT count(*)::int FROM ecoon.solar_daily"),0);
+ await load('08_v11_READ_ONLY.sql');await as(0);await deny(list());await deny(save('solar',solar));
+ console.log('PASS V0.14 candidate: locked grants, solar validation, revision preservation, role checks, asset scoping, repairs, efficiency, append-only and rollback');
+}finally{await db.close()}
