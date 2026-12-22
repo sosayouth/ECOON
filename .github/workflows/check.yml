@@ -39,3 +39,4 @@ jobs:
       - run: python test_analytics_v22.py
       - run: python test_browser_v22.py
       - run: python v23/test_v23.py
+      - run: python v24/test_v24.py
