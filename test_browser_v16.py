@@ -83,7 +83,8 @@ def run():
         # Mobile viewport. Horizontal scrolling inside table is intentional; body should not widen.
         page.set_viewport_size({'width':390,'height':844})
         expect(page.locator('#heading')).to_be_visible()
-        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth+1')
+        overflow=page.evaluate('''() => ({width:innerWidth,scroll:document.documentElement.scrollWidth, offenders:[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1 && !e.closest('.tablewrap,.nav')).map(e=>({tag:e.tagName,id:e.id,class:e.className,width:Math.round(e.getBoundingClientRect().width)})).slice(0,12)})''')
+        assert overflow['scroll']<=overflow['width']+1,overflow
         page.locator('[data-page="workflow"]').click()
         expect(workflow.locator('#role')).to_be_visible()
         workflow.locator('[data-tab="entry"]').click()
