@@ -19,6 +19,14 @@ assert.equal(cleanTrial({type:'ecoon-v15-workflow',rows:[{...trial,utility:{elec
 assert.equal(cleanAsset({type:'ecoon-v15-asset',count:1}).count,1);assert.equal(cleanAsset({type:'ecoon-v15-asset',count:-1}),null);
 assert.equal(approvedLatest([{...trial,state:'approved',rev:1},{...trial,state:'draft',rev:2}])[0].rev,1);
 assert.match(html,/connect-src 'none'/);assert.doesNotMatch(html,/allow-same-origin|allow-top-navigation|sb_publishable_[A-Za-z0-9]{10}/);
+// Native submit must reach preventDefault handlers in both isolated input frames.
+for(const id of ['f-workflow','f-asset']) {
+  const frame=html.match(new RegExp('<iframe id="'+id+'"[^>]*>'))?.[0];
+  assert.ok(frame?.includes('allow-forms'),id+' must permit local submit events');
+}
+assert.doesNotMatch(html.match(/<iframe id="f-analysis"[^>]*>/)[0],/allow-forms/);
+assert.match(html,/form-action 'none'/);
+for(const module of Object.values(MODULES))assert.match(module,/form-action 'none'/);
 const hash=s=>"'sha256-"+createHash('sha256').update(s).digest('base64')+"'";
 assert.ok(html.includes(hash(script)));
 for(const [k,h] of Object.entries(MODULES)){const js=h.match(/<script>([\s\S]*?)<\/script>/)[1];new vm.Script(js);assert.ok(h.includes(hash(js)));assert.ok(html.includes(hash(js)));assert.match(h,/connect-src 'none'/);if(k==='analysis')assert.match(h,/enabled:false/)}
