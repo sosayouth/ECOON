@@ -22,3 +22,8 @@ APPLIED_PRIVATE.md
 migration_private/
 IMPORT_APPLIED_PRIVATE.md
 ACCESS_APPLIED_PRIVATE.md
+
+# Generated V0.15 artifacts; private output must never be committed
+web/portal_v15.html
+*_private_portal.html
+*_private_*.html
