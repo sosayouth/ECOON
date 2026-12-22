@@ -23,6 +23,8 @@ jobs:
       - run: npm test --prefix cloud_lab
       - name: V0.17 isolated install and permission rollback (synthetic)
         run: node cloud_lab/test_v17_isolated_install.mjs
+      - name: V0.19 rollback-only workflow (local synthetic)
+        run: node cloud_lab/test_v19_rollback_smoke.mjs
       - name: Install pinned browser-test tools
         run: python -m pip install playwright==1.51.0 pypdf==5.4.0
       - name: Install Chromium
