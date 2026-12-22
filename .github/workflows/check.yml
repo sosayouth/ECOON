@@ -33,3 +33,6 @@ jobs:
       - name: Chromium desktop, mobile, CSP and A4 tests (synthetic)
         run: python test_browser_v16.py
       - run: python test_browser_v20.py
+      - run: python test_monthly_v21.py
+      - run: node cloud_lab/test_v21_excel_flow.mjs
+      - run: python test_browser_v21.py

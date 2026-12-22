@@ -1,0 +1,8 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ECO:ON 월별 자료 검증</title><link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script></head><body><main>
+<header><strong>ECO:ON</strong><span>V0.21 · 로컬 검증</span></header>
+<h1>월별 수도광열비 입력</h1><p class="notice">자료는 이 PC에서만 검증합니다. 실제 서버 저장·승인은 이루어지지 않습니다.</p>
+<section><h2>엑셀 일괄 입력</h2><p>신규 월 1~12개월 · XLSX 또는 CSV · 2MB 이하</p><div class="actions"><a href="/template.xlsx" download>엑셀 입력 양식 받기</a><label for="file">자료 파일 선택<input id="file" type="file" accept=".xlsx,.csv"></label><button id="upload">파일 검증</button></div></section>
+<section><h2>월별 직접 입력</h2><form id="manual"><div id="fields" class="fields"></div><button type="submit">직접 입력 검증</button></form></section>
+<div id="status" role="status" aria-live="polite"></div>
+<section id="result" hidden><h2>검증 결과</h2><div id="metrics" class="metrics"></div><p>금액 합계는 입력된 금액만 합산합니다. 공란은 0으로 취급하지 않습니다.</p><div id="rows"></div><button id="clear">검증 결과 지우기</button></section>
+</main></body></html>
