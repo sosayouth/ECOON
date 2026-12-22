@@ -36,3 +36,5 @@ jobs:
       - run: python test_monthly_v21.py
       - run: node cloud_lab/test_v21_excel_flow.mjs
       - run: python test_browser_v21.py
+      - run: python test_analytics_v22.py
+      - run: python test_browser_v22.py
