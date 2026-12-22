@@ -40,3 +40,4 @@ jobs:
       - run: python test_browser_v22.py
       - run: python v23/test_v23.py
       - run: python v24/test_v24.py
+      - run: python v25/test_v25.py
