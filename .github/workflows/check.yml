@@ -14,9 +14,16 @@ jobs:
       - run: python -m compileall -q .
       - run: python test_code_only.py
       - run: python test_xlsx_v13.py
+      - run: python test_backup_v16.py
       - run: python build_v15.py web/portal_v15.html
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - run: npm ci --prefix cloud_lab
       - run: npm test --prefix cloud_lab
+      - name: Install pinned browser-test tools
+        run: python -m pip install playwright==1.51.0 pypdf==5.4.0
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+      - name: Chromium desktop, mobile, CSP and A4 tests (synthetic)
+        run: python test_browser_v16.py
