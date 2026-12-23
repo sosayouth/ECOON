@@ -41,3 +41,4 @@ jobs:
       - run: python v23/test_v23.py
       - run: python v24/test_v24.py
       - run: python v25/test_v25.py
+      - run: python v26/test_v26.py
